@@ -1,97 +1,282 @@
-This is a new [**React Native**](https://reactnative.dev) project, bootstrapped using [`@react-native-community/cli`](https://github.com/react-native-community/cli).
+# Tumi — Gestor de Transacciones PayIn
 
-# Getting Started
+Aplicación React Native para crear, consultar y revisar transacciones PayIn.
 
-> **Note**: Make sure you have completed the [Set Up Your Environment](https://reactnative.dev/docs/set-up-your-environment) guide before proceeding.
+---
 
-## Step 1: Start Metro
+## Inicio rápido
 
-First, you will need to run **Metro**, the JavaScript build tool for React Native.
+```bash
+npm install
+cd ios && pod install && cd ..  # solo iOS
 
-To start the Metro dev server, run the following command from the root of your React Native project:
-
-```sh
-# Using npm
-npm start
-
-# OR using Yarn
-yarn start
-```
-
-## Step 2: Build and run your app
-
-With Metro running, open a new terminal window/pane from the root of your React Native project, and use one of the following commands to build and run your Android or iOS app:
-
-### Android
-
-```sh
-# Using npm
+npm run ios       # o
 npm run android
-
-# OR using Yarn
-yarn android
 ```
 
-### iOS
+Requiere Node 22+.
 
-For iOS, remember to install CocoaPods dependencies (this only needs to be run on first clone or after updating native deps).
+---
 
-The first time you create a new project, run the Ruby bundler to install CocoaPods itself:
+## Arquitectura
 
-```sh
-bundle install
+El proyecto aplica una arquitectura en capas inspirada en Clean Architecture, organizada por feature.
+
+```
+App.tsx
+└─ src/
+   ├─ core/               Constantes, tokens de tema, utilidades puras
+   ├─ domain/             Entidades e interfaces de repositorio (sin dependencias)
+   ├─ infrastructure/     Cliente HTTP, servicio mock, repositorios concretos
+   ├─ features/payin/
+   │   ├─ application/    Store Zustand — única capa con estado
+   │   ├─ validation/     Esquemas Zod, desacoplados del formulario
+   │   └─ presentation/   Pantallas y componentes
+   └─ navigation/         Navegadores y param lists tipados
 ```
 
-Then, and every time you update your native dependencies, run:
+### Dirección de dependencias
 
-```sh
-bundle exec pod install
+```
+presentation → application → domain ← infrastructure
 ```
 
-For more information, please visit [CocoaPods Getting Started guide](https://guides.cocoapods.org/using/getting-started.html).
+La capa de dominio no tiene dependencias externas. La infraestructura implementa las interfaces del dominio. La presentación llama al store; nunca toca la infraestructura directamente.
 
-```sh
-# Using npm
-npm run ios
-
-# OR using Yarn
-yarn ios
+```
+┌──────────────────────────────────────────────┐
+│              Presentación                     │
+│  (Pantallas, Componentes, react-hook-form)    │
+└────────────────────┬─────────────────────────┘
+                     │ llama
+┌────────────────────▼─────────────────────────┐
+│              Aplicación                       │
+│  (Store Zustand, acciones, loading/error)     │
+└───────┬────────────────────────┬─────────────┘
+        │ lee tipos              │ llama
+┌───────▼──────────┐   ┌─────────▼─────────────┐
+│     Dominio       │   │    Infraestructura     │
+│  (entidad PayIn,  │   │  (axios, mock,         │
+│  IPayInRepository)│   │   PayInRepository)     │
+└──────────────────┘   └───────────────────────┘
 ```
 
-If everything is set up correctly, you should see your new app running in the Android Emulator, iOS Simulator, or your connected device.
+---
 
-This is one way to run your app — you can also build it directly from Android Studio or Xcode.
+## Gestión de estado
 
-## Step 3: Modify your app
+[Zustand](https://zustand.pmnd.rs/) — elegido sobre Redux por su mínimo boilerplate e integración directa con TypeScript sin configuración adicional. Todo el estado de la app vive en un único `usePayInStore`.
 
-Now that you have successfully run the app, let's make changes!
+Decisiones clave:
+- **Tres flags de loading independientes** (`isLoadingList`, `isLoadingDetail`, `isCreating`) para que las pantallas no se bloqueen entre sí.
+- **Tres campos de error independientes** por la misma razón.
+- `createTransaction` retorna la entidad creada para que la pantalla de creación navegue al detalle sin hacer una segunda petición.
+- Inserción optimista al crear; la pestaña History reconcilia al volver a tener foco con `useFocusEffect`.
 
-Open `App.tsx` in your text editor of choice and make some changes. When you save, your app will automatically update and reflect these changes — this is powered by [Fast Refresh](https://reactnative.dev/docs/fast-refresh).
+---
 
-When you want to forcefully reload, for example to reset the state of your app, you can perform a full reload:
+## Contrato de API
 
-- **Android**: Press the <kbd>R</kbd> key twice or select **"Reload"** from the **Dev Menu**, accessed via <kbd>Ctrl</kbd> + <kbd>M</kbd> (Windows/Linux) or <kbd>Cmd ⌘</kbd> + <kbd>M</kbd> (macOS).
-- **iOS**: Press <kbd>R</kbd> in iOS Simulator.
+Todos los campos usan `snake_case`.
 
-## Congratulations! :tada:
+### `POST /api/v1/payin`
 
-You've successfully run and modified your React Native App. :partying_face:
+```json
+// Request
+{
+  "amount": 5000,
+  "currency": "USD",
+  "description": "Renovación de suscripción",
+  "payer_name": "Ana García",
+  "payer_email": "ana@example.com",
+  "reference_id": "sub-2024-001"
+}
 
-### Now what?
+// Response 201
+{
+  "id": "txn_abc123",
+  "amount": 5000,
+  "currency": "USD",
+  "description": "Renovación de suscripción",
+  "payer_name": "Ana García",
+  "payer_email": "ana@example.com",
+  "reference_id": "sub-2024-001",
+  "status": "CREATED",
+  "created_at": "2024-01-01T00:00:00Z",
+  "updated_at": "2024-01-01T00:00:00Z"
+}
+```
 
-- If you want to add this new React Native code to an existing application, check out the [Integration guide](https://reactnative.dev/docs/integration-with-existing-apps).
-- If you're curious to learn more about React Native, check out the [docs](https://reactnative.dev/docs/getting-started).
+`amount` siempre está en la unidad menor de la moneda (centavos para USD/EUR).
 
-# Troubleshooting
+### `GET /api/v1/payin/:id` → `PayIn`
 
-If you're having issues getting the above steps to work, see the [Troubleshooting](https://reactnative.dev/docs/troubleshooting) page.
+### `GET /api/v1/payin` → `{ data: PayIn[], total, page, per_page }`
 
-# Learn More
+### Formato de error
 
-To learn more about React Native, take a look at the following resources:
+```json
+{ "code": "NOT_FOUND", "message": "Transaction txn_x not found." }
+```
 
-- [React Native Website](https://reactnative.dev) - learn more about React Native.
-- [Getting Started](https://reactnative.dev/docs/environment-setup) - an **overview** of React Native and how setup your environment.
-- [Learn the Basics](https://reactnative.dev/docs/getting-started) - a **guided tour** of the React Native **basics**.
-- [Blog](https://reactnative.dev/blog) - read the latest official React Native **Blog** posts.
-- [`@facebook/react-native`](https://github.com/facebook/react-native) - the Open Source; GitHub **repository** for React Native.
+---
+
+## Manejo de errores
+
+| Capa | Qué ocurre |
+|---|---|
+| Timeout de red | Interceptor axios convierte a `{ code: 'TIMEOUT', message: '...' }` |
+| Sin conectividad | Interceptor convierte a `{ code: 'NETWORK_ERROR', message: '...' }` |
+| HTTP 4xx/5xx | Interceptor normaliza `response.data` al formato `ApiError` |
+| Mock `NOT_FOUND` | Store captura, asigna `detailError`, la pantalla de detalle muestra botón de reintento |
+| Fallo al crear | Store asigna `createError`, la pantalla Create muestra un banner rojo inline |
+| Fallo al listar | Store asigna `listError`, la pantalla History muestra banner con enlace de reintento |
+| Lista vacía | Componente `EmptyState` con CTA para ir a la pestaña Create |
+
+---
+
+## API Mock
+
+`src/infrastructure/mock/payinMock.ts` implementa `IPayInRepository` con un `Map` en memoria. Incluye tres transacciones semilla para que la pestaña History no aparezca vacía al arrancar.
+
+Simulación de estados tras `create()`:
+- 400 ms → `VALIDATED`
+- 1 600 ms → `PROCESSED` (90%) o `FAILED` (10%)
+
+Para cambiar al backend real, modificar una línea en `usePayInStore.ts`:
+
+```ts
+// de:
+const repository: IPayInRepository = payinMock;
+// a:
+const repository: IPayInRepository = payInRepository;
+```
+
+---
+
+## Monedas soportadas
+
+`USD`, `EUR`, `PEN`, `COP`, `BRL`
+
+---
+
+## Estructura del proyecto
+
+```
+src/
+  core/
+    constants/api.ts            URL base + helpers de endpoints
+    theme/colors.ts             Tokens de color semánticos
+    utils/date.ts               formatDate / formatDateTime / formatCurrency
+  domain/
+    entities/PayIn.ts           PayIn, CreatePayInRequest, ApiError, etc.
+    repositories/IPayInRepository.ts  Contrato del repositorio
+  infrastructure/
+    api/payinClient.ts          Instancia axios + interceptor de errores
+    mock/payinMock.ts           Mock en memoria con simulación de estados
+    repositories/PayInRepository.ts  Implementación REST real
+  features/payin/
+    application/usePayInStore.ts     Store Zustand
+    validation/createPayInSchema.ts  Esquema Zod + exports de tipos
+    presentation/
+      screens/
+        CreatePayInScreen.tsx
+        PayInDetailScreen.tsx
+        PayInHistoryScreen.tsx
+      components/
+        PayInForm.tsx            Formulario controlado (react-hook-form)
+        StatusBadge.tsx          Pill con color según estado
+        TransactionCard.tsx      Item presionable del listado
+        EmptyState.tsx           Placeholder para estado vacío/error
+  navigation/
+    types.ts                    Param lists tipados + props de pantalla
+    RootNavigator.tsx           Raíz NativeStack
+    TabNavigator.tsx            BottomTabs
+```
+
+---
+
+## Supuestos
+
+- `amount` se almacena y transmite como entero en la unidad menor de la moneda (centavos). El formulario acepta una cadena decimal (`50.00`) y la transforma a `5000` antes de enviar.
+- La autenticación está fuera del alcance; el cliente HTTP no agrega cabeceras de auth.
+- La paginación no está implementada en la vista de listado — el mock devuelve todos los registros con `per_page: 50`. Una implementación real agregaría paginación por cursor o página.
+- La pantalla de detalle no se auto-actualiza. Los cambios de estado son visibles si el usuario navega hacia atrás y vuelve a entrar (la pestaña History refetch al recuperar foco).
+- `reference_id` es una clave de idempotencia provista por el cliente, no generada automáticamente.
+
+---
+
+## Riesgos identificados
+
+| Riesgo | Mitigación |
+|---|---|
+| Estado desactualizado en la pantalla de detalle | Agregar botón "Actualizar" o polling de corto intervalo (omitido para mantener el alcance mínimo) |
+| Listas de transacciones grandes | Agregar paginación + windowing en `FlatList` (actualmente todo en memoria) |
+| El campo de moneda es texto libre | Podría reemplazarse por un picker — dejado como texto por simplicidad |
+| Sin persistencia offline | Agregar MMKV + Zustand persist middleware cubriría este caso |
+| El estado en memoria del mock se resetea al recargar | Aceptable para demo; no es un problema en producción |
+
+---
+
+## Calidad
+
+### Verificación de tipos
+```bash
+npx tsc --noEmit
+```
+
+### Lint
+```bash
+npm run lint
+```
+
+### Formato
+Prettier está configurado en `.prettierrc.js`. La mayoría de editores lo aplican al guardar.
+
+### Tests
+```bash
+npm test
+```
+
+Los tests básicos de render están en `__tests__/`. El esquema Zod es testeable de forma independiente (función pura, sin dependencias de RN).
+
+---
+
+## Pipeline CI/CD (conceptual)
+
+```
+┌─────────────────────────────────────────────────────┐
+│  PR abierto / push a main                           │
+│                                                     │
+│  1. Instalar deps       npm ci                      │
+│  2. Verificar tipos     tsc --noEmit                │
+│  3. Lint                npm run lint                │
+│  4. Tests unitarios     npm test -- --coverage      │
+│  5. Build Android       ./gradlew assembleRelease   │
+│  6. Build iOS           xcodebuild (Fastlane)       │
+│  7. Subir artefactos    Firebase App Distribution   │
+│     (o TestFlight / Internal track)                 │
+│                                                     │
+│  Solo rama release:                                 │
+│  8. Firmar y publicar   Google Play / App Store     │
+│     via Fastlane supply / deliver                   │
+└─────────────────────────────────────────────────────┘
+```
+
+Herramientas: GitHub Actions para orquestación, Fastlane para firma y distribución, Firebase App Distribution para builds de prueba interna.
+
+---
+
+## Stack tecnológico
+
+| Concern | Elección |
+|---|---|
+| Lenguaje | TypeScript 5.8 |
+| Framework | React Native 0.85 |
+| Navegación | React Navigation 7 (NativeStack + BottomTabs) |
+| Estado | Zustand 5 |
+| Formularios | react-hook-form 7 + Zod 3 |
+| HTTP | Axios 1 |
+| Linting | ESLint (config @react-native) |
+| Formato | Prettier |
+| Testing | Jest + @react-native/jest-preset |
